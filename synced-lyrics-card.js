@@ -1,4 +1,28 @@
-/* Synced Lyrics Card v1.0.0 - Home Assistant Lovelace custom card */
+/* Synced Lyrics Card v1.0.1 - Home Assistant Lovelace custom card */
+// ---- lyrics cache limits: keeps browser storage from filling up ----
+const SLC_CACHE_PREFIX = 'synced-lyrics-card:v1:';
+const SLC_CACHE_MAX_ENTRIES = 50;
+const SLC_CACHE_MAX_AGE = 2592000000; // 30 days
+function slcPruneCache(keep, exceptKey) {
+  try {
+    const now = Date.now();
+    const entries = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(SLC_CACHE_PREFIX) || k === exceptKey) continue;
+      let saved = 0;
+      try { saved = JSON.parse(localStorage.getItem(k) || 'null')?.saved || 0; } catch (_) {}
+      entries.push([k, saved]);
+    }
+    entries.sort((a, b) => b[1] - a[1]); // newest first
+    entries.forEach(([k, saved], idx) => {
+      if (idx >= keep || now - saved >= SLC_CACHE_MAX_AGE) localStorage.removeItem(k);
+    });
+  } catch (_) {}
+}
+// Tidy up once on load (clears old caches that grew without limit).
+setTimeout(() => slcPruneCache(SLC_CACHE_MAX_ENTRIES), 2000);
+
 class SyncedLyricsCard extends HTMLElement {
   static getConfigElement() { return document.createElement('synced-lyrics-card-editor'); }
   static getStubConfig() { return { entity: '', layout: 'focus', alignment: 'center', font_family: 'system-ui', font_size: 42, font_weight: 700, card_height: '560px', show_previous: true, show_upcoming: true, inactive_opacity: 0.32, active_scale: 1.16, sync_offset: 0, show_track_info: true, background_opacity: 1, background_mode: 'theme', artwork_blur: 12, artwork_opacity: 1, artwork_overlay_opacity: 0.35, text_color_mode: 'auto', show_sync_slider: true, contrast_mode: 'adaptive', backdrop_blur: 8, backdrop_opacity: 0.18, text_shadow: true, text_shadow_strength: 0.75, track_info_font_size: 13, header_font_size: null, header_alignment: 'inherit', header_layout: 'combined', plain_lyrics_auto_scroll: true, show_media_controls: true, media_controls_size: 30, media_icon_style: 'standard', show_progress_bar: true, progress_bar_height: 5, progress_bar_color: 'var(--primary-color)', show_intro: true, intro_duration: 4, intro_font_size: 48 }; }
@@ -53,10 +77,26 @@ class SyncedLyricsCard extends HTMLElement {
   }
   _cacheKey(track) { return `synced-lyrics-card:v1:${track.id}`; }
   _readCache(track) {
-    try { const saved = JSON.parse(localStorage.getItem(this._cacheKey(track)) || 'null'); return saved && Date.now() - saved.saved < 2592000000 ? saved.data : null; } catch (_) { return null; }
+    const key = this._cacheKey(track);
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || 'null');
+      if (saved && Date.now() - saved.saved < SLC_CACHE_MAX_AGE) return saved.data;
+      if (saved) localStorage.removeItem(key);
+      return null;
+    } catch (_) { return null; }
   }
   _writeCache(track, data) {
-    try { localStorage.setItem(this._cacheKey(track), JSON.stringify({saved: Date.now(), data})); } catch (_) {}
+    // Only keep the fields the card uses, so each entry stays small.
+    const slim = { syncedLyrics: data?.syncedLyrics || '', plainLyrics: data?.syncedLyrics ? '' : (data?.plainLyrics || '') };
+    const value = JSON.stringify({ saved: Date.now(), data: slim });
+    const key = this._cacheKey(track);
+    slcPruneCache(SLC_CACHE_MAX_ENTRIES - 1, key);
+    try { localStorage.setItem(key, value); }
+    catch (_) {
+      // Storage full: drop most of our cache and try once more.
+      slcPruneCache(Math.floor(SLC_CACHE_MAX_ENTRIES / 4), key);
+      try { localStorage.setItem(key, value); } catch (_) {}
+    }
   }
   _applyLyrics(data) { this._lyrics = this._parseLrc(data?.syncedLyrics || ''); this._plainLyrics = data?.plainLyrics || ''; }
   async _loadLyrics(track) {
