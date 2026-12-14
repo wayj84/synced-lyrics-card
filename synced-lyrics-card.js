@@ -1,4 +1,4 @@
-/* Synced Lyrics Card v1.0.1 - Home Assistant Lovelace custom card */
+/* Synced Lyrics Card v1.0.2 - Home Assistant Lovelace custom card */
 // ---- lyrics cache limits: keeps browser storage from filling up ----
 const SLC_CACHE_PREFIX = 'synced-lyrics-card:v1:';
 const SLC_CACHE_MAX_ENTRIES = 50;
